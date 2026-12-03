@@ -26,6 +26,47 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $configDir = Split-Path -Parent $ConfigPath
 $logPath   = Join-Path $configDir 'sync.log'
 $lastPath  = Join-Path $configDir 'last-upload.json'
+$schedPath = Join-Path $configDir 'scheduled.json'
+$MaxDelay  = 3 * 86400 - 600   # ntfy.sh stellt geplante Nachrichten bis max. 3 Tage im Voraus zu
+$Grace     = 30 * 86400        # laenger abgelaufene CDs nicht mehr melden
+
+# Plant fuer jeden CD eine ntfy-Nachricht zur exakten Ablaufzeit (bzw. sendet sofort,
+# wenn er schon abgelaufen ist). Gibt die Liste aller gemeldeten/geplanten Keys zurueck.
+function Sync-NtfySchedule($cfg, $chars) {
+    $done = @()
+    if (Test-Path $schedPath) { $done = @(Get-Content $schedPath -Raw -Encoding UTF8 | ConvertFrom-Json) }
+    if (-not $cfg.NtfyTopic) { return ,$done }
+    $server = if ($cfg.NtfyServer) { $cfg.NtfyServer.TrimEnd('/') } else { 'https://ntfy.sh' }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $current = @()
+    foreach ($c in $chars) {
+        foreach ($cd in $c.cds) {
+            $key = '{0}|{1}|{2}' -f $c.id, $cd.key, $cd.expires
+            $current += $key
+            if ($done -contains $key) { continue }
+            $left = $cd.expires - $now
+            if ($left -gt $MaxDelay) { continue }            # spaeter planen
+            if ($left -lt -$Grace) { $done += $key; continue }
+            $msg = [ordered]@{
+                topic    = $cfg.NtfyTopic
+                title    = '{0}: {1} ist bereit' -f $c.name, $cd.name
+                message  = 'Cooldown ist abgelaufen.'
+                tags     = @('hourglass_done')
+                priority = 4
+            }
+            if ($cfg.AppUrl) { $msg.click = $cfg.AppUrl }
+            if ($left -gt 15) { $msg.delay = [string]$cd.expires }
+            $json = ConvertTo-Json -InputObject $msg -Compress
+            Invoke-RestMethod -Method Post -Uri $server -ContentType 'application/json; charset=utf-8' `
+                -Body ([Text.Encoding]::UTF8.GetBytes($json)) | Out-Null
+            $done += $key
+            Write-Log ("ntfy {0}: {1}" -f $(if ($msg.delay) { 'geplant fuer ' + [DateTimeOffset]::FromUnixTimeSeconds($cd.expires).LocalDateTime.ToString('ddd HH:mm') } else { 'sofort' }), $msg.title)
+        }
+    }
+    $done = @($done | Where-Object { $current -contains $_ } | Sort-Object -Unique)
+    Set-Content -Path $schedPath -Value (ConvertTo-Json -InputObject $done -Compress) -Encoding UTF8
+    return ,$done
+}
 
 function Write-Log([string]$msg) {
     $line = '{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $msg
@@ -123,13 +164,21 @@ try {
         return
     }
 
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $scheduled = @()
+    try { $scheduled = Sync-NtfySchedule $cfg $chars }
+    catch { Write-Log "ntfy-FEHLER: $($_.Exception.Message)" }
+
+    # Die GitHub-Action ueberspringt alles, was der PC schon bei ntfy eingeplant hat
+    $stateJson = $charsJson + '|' + (ConvertTo-Json -InputObject @($scheduled) -Compress)
     $previous = if (Test-Path $lastPath) { Get-Content $lastPath -Raw -Encoding UTF8 } else { '' }
-    if (-not $Force -and $previous -eq $charsJson) { return }   # nichts Neues
+    if (-not $Force -and $previous -eq $stateJson) { return }   # nichts Neues
 
     $payload = [ordered]@{
-        version = 1
-        updated = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-        chars   = $chars
+        version   = 1
+        updated   = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        chars     = $chars
+        scheduled = @($scheduled)
     }
     $content = ConvertTo-Json -InputObject $payload -Depth 10
     $body = ConvertTo-Json -Depth 5 -Compress -InputObject @{
@@ -143,11 +192,10 @@ try {
         'X-GitHub-Api-Version' = '2022-11-28'
         'User-Agent'           = 'wow-cd-tracker'
     }
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-RestMethod -Method Patch -Uri "https://api.github.com/gists/$($cfg.GistId)" -Headers $headers `
         -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) | Out-Null
 
-    Set-Content -Path $lastPath -Value $charsJson -Encoding UTF8 -NoNewline
+    Set-Content -Path $lastPath -Value $stateJson -Encoding UTF8 -NoNewline
     $summary = ($chars | ForEach-Object { '{0}: {1}' -f $_.name, (@($_.cds | ForEach-Object { $_.name }) -join ', ') }) -join ' | '
     Write-Log "Hochgeladen. $summary"
 }
