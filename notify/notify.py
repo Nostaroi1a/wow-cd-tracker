@@ -69,6 +69,8 @@ def main():
 
     current = set()
     sent = 0
+    by_pc = set(data.get("scheduled", []))  # vom PC schon bei ntfy eingeplant
+    notified |= by_pc
     for char in data.get("chars", []):
         for cd in char.get("cds", []):
             key = f'{char["id"]}|{cd["key"]}|{cd["expires"]}'
