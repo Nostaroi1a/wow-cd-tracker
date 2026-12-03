@@ -1,0 +1,49 @@
+name: Cooldown-Benachrichtigung
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # GitHub fuehrt das oft mit einigen Minuten Verspaetung aus
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: notify
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fertige Cooldowns melden
+        env:
+          GIST_ID: ${{ vars.GIST_ID }}
+          APP_URL: ${{ vars.APP_URL }}
+          NTFY_SERVER: ${{ vars.NTFY_SERVER }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python notify/notify.py
+
+      - name: Status speichern (+ Keepalive)
+        run: |
+          git config user.name  "cooldown-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/notified.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Benachrichtigungsstatus aktualisiert"
+          elif [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt $(( 45 * 86400 )) ]; then
+            # GitHub pausiert geplante Workflows nach 60 Tagen ohne Commit
+            git commit --allow-empty -m "Keepalive"
+          else
+            exit 0
+          fi
+          git push
