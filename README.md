@@ -34,10 +34,14 @@ Nur den PC-Teil (z.B. auf einem zweiten PC): `pc\Install.ps1 -GhUser <account> -
 ## Gut zu wissen
 
 - WoW schreibt die Datei nur beim **Ausloggen oder `/reload`**. Nach dem Craften also einmal ausloggen.
-- Die Benachrichtigung kommt 0 bis ca. 20 min nach Ablauf, weil GitHub Actions geplante Jobs oft verzögert ausführt.
-- Jeder fertige Cooldown wird genau einmal gemeldet (Status in `state/notified.json`).
+- Der PC plant die Benachrichtigung direkt bei ntfy zur exakten Ablaufzeit ein (ntfy erlaubt max. 3 Tage im Voraus;
+  längere CDs plant der PC ein, sobald weniger als 3 Tage übrig sind). Die GitHub Action ist nur Reserve,
+  weil GitHub Zeitpläne oft verspätet oder gar nicht ausführt.
+- Jeder fertige Cooldown wird genau einmal gemeldet (Status in `scheduled.json` bzw. `state/notified.json`).
+- Installiert wird nach `%USERPROFILE%\WowCdTracker`, nicht nach `%APPDATA%`: Apps aus dem Microsoft Store
+  (z.B. die Claude-Desktop-App) leiten Schreibzugriffe auf AppData um, sodass die Aufgabenplanung die Dateien sonst nicht findet.
 - Das ntfy-Topic ist dein „Passwort“: Wer es kennt, kann deine Nachrichten mitlesen. Es liegt nur als Repo-Secret vor.
 - Der Gist ist geheim (nicht gelistet). Er enthält nur Charnamen, Klassen und Zeitstempel.
-- Log des PC-Syncs: `%APPDATA%\WowCdTracker\sync.log`. Test ohne Upload:
-  `powershell -File %APPDATA%\WowCdTracker\bin\Sync-Cooldowns.ps1 -DryRun`
+- Log des PC-Syncs: `%USERPROFILE%\WowCdTracker\sync.log`. Test ohne Upload:
+  `powershell -File %USERPROFILE%\WowCdTracker\bin\Sync-Cooldowns.ps1 -DryRun`
 - Entfernen: `pc\Uninstall.ps1`, danach Repo und Gist auf GitHub löschen.
