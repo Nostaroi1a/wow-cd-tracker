@@ -7,7 +7,7 @@ Umgebung:
   NTFY_SERVER  (optional) Standard: https://ntfy.sh
   NTFY_TOKEN   (optional) Access-Token, falls das Topic geschuetzt ist
   APP_URL      (optional) Link, der beim Antippen der Nachricht geoeffnet wird
-  GITHUB_TOKEN (optional) fuer hoeheres API-Limit beim Lesen des Gists
+  GITHUB_REPOSITORY_OWNER (von Actions gesetzt) Gist-Besitzer fuer die Raw-URL
 """
 
 import json
@@ -28,9 +28,15 @@ def http(url, data=None, headers=None, method=None):
 
 
 def load_cooldowns(gist_id):
+    # Raw-URL zuerst: kein API-Rate-Limit (der Actions-Token darf Gists nicht lesen -> 403)
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "").strip()
+    if owner:
+        try:
+            raw = f"https://gist.githubusercontent.com/{owner}/{gist_id}/raw/cooldowns.json?t={int(time.time())}"
+            return json.loads(http(raw, headers={"User-Agent": "wow-cd-tracker"}))
+        except Exception as e:  # noqa: BLE001
+            print("Raw-URL fehlgeschlagen, nehme API:", e)
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "wow-cd-tracker"}
-    if os.environ.get("GITHUB_TOKEN"):
-        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
     gist = json.loads(http(f"https://api.github.com/gists/{gist_id}", headers=headers))
     f = gist["files"]["cooldowns.json"]
     content = f["content"] if not f.get("truncated") else http(f["raw_url"]).decode("utf-8")
