@@ -32,7 +32,7 @@ function Invoke-GhTry {
 }
 
 if (-not $NtfyTopic) {
-    $old = Join-Path $env:APPDATA 'WowCdTracker\config.json'
+    $old = Join-Path $env:USERPROFILE 'WowCdTracker\config.json'
     if (Test-Path $old) { $NtfyTopic = (Get-Content $old -Raw | ConvertFrom-Json).NtfyTopic }
 }
 if (-not $NtfyTopic) {
@@ -43,7 +43,7 @@ $appUrl = "https://$($GhUser.ToLower()).github.io/$RepoName/"
 
 # 1. PC-Sync + Gist
 & (Join-Path $root 'pc\Install.ps1') -GhUser $GhUser -NtfyTopic $NtfyTopic -AppUrl $appUrl
-$cfg = Get-Content (Join-Path $env:APPDATA 'WowCdTracker\config.json') -Raw | ConvertFrom-Json
+$cfg = Get-Content (Join-Path $env:USERPROFILE 'WowCdTracker\config.json') -Raw | ConvertFrom-Json
 $gistId = $cfg.GistId
 
 # 2. Repo
