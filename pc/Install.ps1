@@ -3,7 +3,7 @@
   Richtet den WoW-Cooldown-Sync auf diesem PC ein:
    1. findet die SavedVariables-Datei des Addons
    2. legt (falls noetig) einen geheimen GitHub Gist an
-   3. kopiert die Scripts nach %APPDATA%\WowCdTracker
+   3. kopiert die Scripts nach %USERPROFILE%\WowCdTracker
    4. registriert eine Aufgabe in der Aufgabenplanung (alle 5 Minuten, unsichtbar)
 
   Erneut ausfuehren ist ungefaehrlich (aktualisiert Scripts und Aufgabe).
@@ -27,7 +27,7 @@ param(
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $src       = Split-Path -Parent $MyInvocation.MyCommand.Path
-$appDir    = Join-Path $env:APPDATA 'WowCdTracker'
+$appDir    = Join-Path $env:USERPROFILE 'WowCdTracker'
 $binDir    = Join-Path $appDir 'bin'
 $cfgPath   = Join-Path $appDir 'config.json'
 $taskName  = 'WoW Cooldown Sync'
