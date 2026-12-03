@@ -31,8 +31,18 @@ function Invoke-GhTry {
     $out
 }
 
+if (-not $NtfyTopic) {
+    $old = Join-Path $env:APPDATA 'WowCdTracker\config.json'
+    if (Test-Path $old) { $NtfyTopic = (Get-Content $old -Raw | ConvertFrom-Json).NtfyTopic }
+}
+if (-not $NtfyTopic) {
+    $bytes = New-Object byte[] 12; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $NtfyTopic = 'wowcd-' + (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+$appUrl = "https://$($GhUser.ToLower()).github.io/$RepoName/"
+
 # 1. PC-Sync + Gist
-& (Join-Path $root 'pc\Install.ps1') -GhUser $GhUser
+& (Join-Path $root 'pc\Install.ps1') -GhUser $GhUser -NtfyTopic $NtfyTopic -AppUrl $appUrl
 $cfg = Get-Content (Join-Path $env:APPDATA 'WowCdTracker\config.json') -Raw | ConvertFrom-Json
 $gistId = $cfg.GistId
 
@@ -57,17 +67,12 @@ foreach ($f in $files) {
 }
 
 # 3. Pages
-$appUrl = "https://$($GhUser.ToLower()).github.io/$RepoName/"
 Invoke-GhTry api "repos/$repo/pages" > $null
 if ($LASTEXITCODE -ne 0) {
     Invoke-Gh api -X POST "repos/$repo/pages" -f 'source[branch]=main' -f 'source[path]=/docs' > $null
 }
 
 # 4. Variablen + Secrets
-if (-not $NtfyTopic) {
-    $bytes = New-Object byte[] 12; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-    $NtfyTopic = 'wowcd-' + (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
-}
 Invoke-Gh variable set GIST_ID --repo $repo --body $gistId
 Invoke-Gh variable set APP_URL --repo $repo --body $appUrl
 Invoke-Gh secret set NTFY_TOPIC --repo $repo --body $NtfyTopic
