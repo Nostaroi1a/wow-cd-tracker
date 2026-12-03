@@ -2,7 +2,9 @@ name: Cooldown-Benachrichtigung
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # GitHub fuehrt das oft mit einigen Minuten Verspaetung aus
+    # Reserve: der PC plant die Nachrichten normalerweise selbst bei ntfy ein.
+    # GitHub fuehrt Zeitplaene oft verspaetet oder gar nicht aus.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch: {}
 
 permissions:
