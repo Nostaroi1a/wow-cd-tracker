@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14110d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cooldowns">
+<title>Cooldowns</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #14110d; --card: #1f1a14; --line: #3a3127; --text: #efe6d6; --muted: #a39886;
+    --gold: #e8b74a; --ready: #5fd07a; --soon: #e8b74a; --track: #2c251d;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  main { max-width: 560px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 28px); }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.45rem; letter-spacing: .02em; color: var(--gold); font-weight: 700; }
+  #status { color: var(--muted); font-size: .82rem; text-align: right; }
+  #status.stale { color: #e88a4a; }
+  button.link { background: none; border: 0; color: var(--muted); font: inherit; padding: 4px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+  .next { background: linear-gradient(135deg, #2a2117, #1f1a14); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; margin-bottom: 18px; }
+  .next .label { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; }
+  .next .big { font-size: 2.1rem; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .next .what { color: var(--muted); }
+  .next.ready .big { color: var(--ready); }
+
+  .char { background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 12px; overflow: hidden; }
+  .char h2 { margin: 0; padding: 11px 16px; font-size: 1rem; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+  .char h2 .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .char h2 .realm { color: var(--muted); font-weight: 400; font-size: .82rem; }
+  .cd { padding: 12px 16px; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
+  .cd + .cd { border-top: 1px solid var(--line); }
+  .cd .name { font-weight: 600; }
+  .cd .left { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+  .cd .when { color: var(--muted); font-size: .82rem; }
+  .cd .bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--track); margin-top: 7px; overflow: hidden; }
+  .cd .bar i { display: block; height: 100%; background: var(--gold); border-radius: 3px; }
+  .cd.ready .left { color: var(--ready); }
+  .cd.ready .bar i { background: var(--ready); }
+  .cd.soon .left { color: var(--soon); }
+  .none { color: var(--muted); padding: 12px 16px; font-size: .9rem; }
+
+  .setup { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .setup p { margin: 0 0 12px; color: var(--muted); }
+  .setup input { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+  .setup button { margin-top: 12px; width: 100%; padding: 12px; border-radius: 10px; border: 0; background: var(--gold); color: #1a1408; font: inherit; font-weight: 700; }
+  .err { color: #f07a6a; margin: 10px 0; font-size: .9rem; }
+  footer { margin-top: 20px; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Cooldowns</h1>
+    <div id="status"></div>
+  </header>
+  <div id="app"></div>
+  <footer id="footer" hidden>
+    <button class="link" id="refresh">Aktualisieren</button>
+    <button class="link" id="reset">Gist ändern</button>
+  </footer>
+</main>
+
+<script>
+const CLASS_COLORS = {
+  WARRIOR: '#C69B6D', PALADIN: '#F48CBA', HUNTER: '#AAD372', ROGUE: '#FFF468', PRIEST: '#FFFFFF',
+  SHAMAN: '#0070DD', MAGE: '#3FC7EB', WARLOCK: '#8788EE', DRUID: '#FF7C0A', DEATHKNIGHT: '#C41E3A',
+  MONK: '#00FF98', DEMONHUNTER: '#A330C9', EVOKER: '#33937F'
+};
+const $ = s => document.querySelector(s);
+const app = $('#app');
+let data = null, error = null;
+
+// Gist-ID: aus #gist=... (wird dann gemerkt) oder localStorage
+const hashId = new URLSearchParams(location.hash.slice(1)).get('gist');
+if (hashId) { localStorage.setItem('gistId', hashId.trim()); history.replaceState(null, '', location.pathname); }
+let gistId = localStorage.getItem('gistId');
+try { data = JSON.parse(localStorage.getItem('cache') || 'null'); } catch { data = null; }
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const now = () => Math.floor(Date.now() / 1000);
+
+function fmtLeft(sec, long) {
+  if (sec <= 0) return 'Bereit';
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  if (long && sec < 3600) return `${m}:${String(s).padStart(2, '0')}`;
+  if (d) return `${d}T ${h}h`;
+  if (h) return `${h}h ${String(m).padStart(2, '0')}m`;
+  return `${m}m ${String(s).padStart(2, '0')}s`;
+}
+function fmtWhen(ts) {
+  const d = new Date(ts * 1000), today = new Date();
+  const tomorrow = new Date(); tomorrow.setDate(today.getDate() + 1);
+  const time = d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === today.toDateString()) return `heute ${time}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `morgen ${time}`;
+  return d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ' ' + time;
+}
+function fmtAgo(ts) {
+  const s = now() - ts;
+  if (s < 90) return 'gerade eben';
+  if (s < 3600) return `vor ${Math.round(s / 60)} min`;
+  if (s < 86400) return `vor ${Math.round(s / 3600)} h`;
+  return `vor ${Math.round(s / 86400)} Tagen`;
+}
+
+function renderSetup(msg) {
+  $('#footer').hidden = true;
+  $('#status').textContent = '';
+  app.innerHTML = `<div class="setup">
+    <p>Gib die Gist-ID ein, die <b>Install.ps1</b> am Ende ausgegeben hat.</p>
+    ${msg ? `<div class="err">${esc(msg)}</div>` : ''}
+    <input id="gid" placeholder="z.B. 3f2a9c…" autocapitalize="off" autocomplete="off" spellcheck="false">
+    <button id="save">Speichern</button></div>`;
+  $('#save').onclick = () => {
+    const v = $('#gid').value.trim().replace(/^.*\//, '');
+    if (!v) return;
+    gistId = v; localStorage.setItem('gistId', v); localStorage.removeItem('cache'); data = null; load();
+  };
+}
+
+function render() {
+  if (!gistId) return renderSetup();
+  if (!data) { app.innerHTML = error ? `<div class="err">${esc(error)}</div>` : '<p class="none">Lade…</p>'; return; }
+  $('#footer').hidden = false;
+  const t = now();
+  const st = $('#status');
+  st.textContent = (error ? 'Offline · ' : '') + 'Stand ' + (data.updated ? fmtAgo(data.updated) : '–');
+  st.title = data.updated ? new Date(data.updated * 1000).toLocaleString('de-DE') : '';
+  st.classList.toggle('stale', !!error);
+
+  const all = [];
+  for (const c of data.chars || []) for (const cd of c.cds || []) all.push({ c, cd });
+  all.sort((a, b) => a.cd.expires - b.cd.expires);
+
+  let html = '';
+  if (all.length) {
+    const ready = all.filter(x => x.cd.expires <= t);
+    const next = all.find(x => x.cd.expires > t);
+    if (ready.length) {
+      html += `<div class="next ready"><div class="label">Bereit</div><div class="big">${ready.length} Cooldown${ready.length > 1 ? 's' : ''}</div>
+        <div class="what">${ready.map(x => esc(`${x.cd.name} (${x.c.name})`)).join(', ')}</div></div>`;
+    } else if (next) {
+      html += `<div class="next"><div class="label">Als Nächstes</div><div class="big">${fmtLeft(next.cd.expires - t, true)}</div>
+        <div class="what">${esc(next.cd.name)} · ${esc(next.c.name)} · ${fmtWhen(next.cd.expires)}</div></div>`;
+    }
+  }
+
+  const chars = [...(data.chars || [])].sort((a, b) => {
+    const ea = Math.min(...(a.cds || []).map(x => x.expires), Infinity), eb = Math.min(...(b.cds || []).map(x => x.expires), Infinity);
+    return ea - eb || a.name.localeCompare(b.name);
+  });
+  for (const c of chars) {
+    const color = CLASS_COLORS[c.class] || 'var(--gold)';
+    html += `<section class="char"><h2><span class="dot" style="background:${color}"></span>${esc(c.name)}
+      ${c.realm ? `<span class="realm">${esc(c.realm)}</span>` : ''}</h2>`;
+    const cds = [...(c.cds || [])].sort((a, b) => a.expires - b.expires);
+    if (!cds.length) html += '<div class="none">Kein Cooldown aktiv</div>';
+    for (const cd of cds) {
+      const left = cd.expires - t;
+      const pct = cd.duration > 0 ? Math.max(0, Math.min(100, 100 * (1 - left / cd.duration))) : 100;
+      const cls = left <= 0 ? 'ready' : left < 3 * 3600 ? 'soon' : '';
+      html += `<div class="cd ${cls}"><div class="name">${esc(cd.name)}</div><div class="left">${fmtLeft(left)}</div>
+        <div class="when">${left <= 0 ? 'seit ' : ''}${fmtWhen(cd.expires)}</div><div></div>
+        <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
+    }
+    html += '</section>';
+  }
+  if (!chars.length) html += '<p class="none">Noch keine Daten. Einmal in WoW ausloggen oder /reload, dann lädt der PC sie hoch.</p>';
+  app.innerHTML = html;
+}
+
+async function load() {
+  if (!gistId) return render();
+  try {
+    const r = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
+    if (r.status === 404) { localStorage.removeItem('gistId'); gistId = null; return renderSetup('Gist nicht gefunden. ID prüfen.'); }
+    if (!r.ok) throw new Error(r.status === 403 ? 'GitHub-Limit erreicht, gleich nochmal versuchen' : 'HTTP ' + r.status);
+    const g = await r.json();
+    const f = g.files['cooldowns.json'];
+    if (!f) throw new Error('cooldowns.json fehlt im Gist');
+    const content = f.truncated ? await (await fetch(f.raw_url)).text() : f.content;
+    data = JSON.parse(content);
+    localStorage.setItem('cache', JSON.stringify(data));
+    error = null;
+  } catch (e) {
+    error = e.message || String(e);
+  }
+  render();
+}
+
+$('#refresh').onclick = load;
+$('#reset').onclick = () => { localStorage.removeItem('gistId'); localStorage.removeItem('cache'); gistId = null; data = null; renderSetup(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+setInterval(render, 1000);
+setInterval(() => { if (!document.hidden) load(); }, 5 * 60 * 1000);
+render(); load();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
