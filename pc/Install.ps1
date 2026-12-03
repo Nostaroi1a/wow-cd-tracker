@@ -19,6 +19,8 @@ param(
     [string]$GhUser,
     [string]$GistId,
     [string]$SavedVariablesPath,
+    [string]$NtfyTopic,   # geheimes ntfy-Topic: PC plant die Benachrichtigungen direkt bei ntfy ein
+    [string]$AppUrl,
     [int]$IntervalMinutes = 5
 )
 
@@ -59,6 +61,9 @@ $cfg = [ordered]@{
     GistId             = $null
     GhUser             = $null
     TokenEncrypted     = $null
+    NtfyTopic          = if ($NtfyTopic) { $NtfyTopic } elseif ($old) { $old.NtfyTopic } else { $null }
+    NtfyServer         = if ($old -and $old.NtfyServer) { $old.NtfyServer } else { 'https://ntfy.sh' }
+    AppUrl             = if ($AppUrl) { $AppUrl } elseif ($old) { $old.AppUrl } else { $null }
 }
 if (-not $GhUser -and $old -and $old.GhUser) { $GhUser = $old.GhUser }
 if (-not $GhUser -and -not ($old -and $old.TokenEncrypted) -and (Get-Command gh -ErrorAction SilentlyContinue)) {
