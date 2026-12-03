@@ -16,7 +16,7 @@
 param(
     [switch]$DryRun,
     [switch]$Force,
-    [string]$ConfigPath = (Join-Path $env:APPDATA 'WowCdTracker\config.json')
+    [string]$ConfigPath = (Join-Path $env:USERPROFILE 'WowCdTracker\config.json')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +34,8 @@ $Grace     = 30 * 86400        # laenger abgelaufene CDs nicht mehr melden
 # wenn er schon abgelaufen ist). Gibt die Liste aller gemeldeten/geplanten Keys zurueck.
 function Sync-NtfySchedule($cfg, $chars) {
     $done = @()
-    if (Test-Path $schedPath) { $done = @(Get-Content $schedPath -Raw -Encoding UTF8 | ConvertFrom-Json) }
+    # PS 5.1 gibt ein JSON-Array als EIN Objekt aus -> mit ForEach-Object entpacken
+    if (Test-Path $schedPath) { $done = @(Get-Content $schedPath -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ }) }
     if (-not $cfg.NtfyTopic) { return ,$done }
     $server = if ($cfg.NtfyServer) { $cfg.NtfyServer.TrimEnd('/') } else { 'https://ntfy.sh' }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
