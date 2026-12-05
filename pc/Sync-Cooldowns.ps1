@@ -30,24 +30,47 @@ $schedPath = Join-Path $configDir 'scheduled.json'
 $MaxDelay  = 3 * 86400 - 600   # ntfy.sh stellt geplante Nachrichten bis max. 3 Tage im Voraus zu
 $Grace     = 30 * 86400        # laenger abgelaufene CDs nicht mehr melden
 
+$Tolerance = 300              # das Addon speichert "expires" manchmal ein paar Sekunden versetzt
+
 # Plant fuer jeden CD eine ntfy-Nachricht zur exakten Ablaufzeit (bzw. sendet sofort,
-# wenn er schon abgelaufen ist). Gibt die Liste aller gemeldeten/geplanten Keys zurueck.
+# wenn er schon abgelaufen ist). Merkt sich pro Char+CD die ntfy-Nachrichten-ID, damit
+# eine noch nicht zugestellte Nachricht geloescht werden kann, wenn der CD ausgeblendet
+# wird oder sich die Zeit aendert. Gibt "guid|cdkey|expires" aller erledigten CDs zurueck.
 function Sync-NtfySchedule($cfg, $chars) {
-    $done = @()
-    # PS 5.1 gibt ein JSON-Array als EIN Objekt aus -> mit ForEach-Object entpacken
-    if (Test-Path $schedPath) { $done = @(Get-Content $schedPath -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ }) }
-    if (-not $cfg.NtfyTopic) { return ,$done }
+    $state = @{}   # "guid|cdkey" -> @{ expires; id }
+    if (Test-Path $schedPath) {
+        $raw = Get-Content $schedPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($raw -is [array]) {   # altes Format: Liste "guid|cdkey|expires" (ohne ID)
+            foreach ($k in $raw) { $p = $k -split '\|'; $state["$($p[0])|$($p[1])"] = @{ expires = [long]$p[2]; id = $null } }
+        } elseif ($raw) {
+            foreach ($prop in $raw.PSObject.Properties) { $state[$prop.Name] = @{ expires = [long]$prop.Value.expires; id = $prop.Value.id } }
+        }
+    }
+    if (-not $cfg.NtfyTopic) { return ,@() }
     $server = if ($cfg.NtfyServer) { $cfg.NtfyServer.TrimEnd('/') } else { 'https://ntfy.sh' }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $current = @()
+
+    $cancel = {
+        param($slot)
+        $old = $state[$slot]
+        if ($old -and $old.id -and $old.expires -gt $now) {
+            try { Invoke-RestMethod -Method Delete -Uri "$server/$($cfg.NtfyTopic)/$($old.id)" | Out-Null; Write-Log "ntfy geloescht: $slot" }
+            catch { Write-Log "ntfy-Loeschen fehlgeschlagen ($slot): $($_.Exception.Message)" }
+        }
+        $state.Remove($slot)
+    }
+
+    $seen = @{}
     foreach ($c in $chars) {
         foreach ($cd in $c.cds) {
-            $key = '{0}|{1}|{2}' -f $c.id, $cd.key, $cd.expires
-            $current += $key
-            if ($done -contains $key) { continue }
+            $slot = '{0}|{1}' -f $c.id, $cd.key
+            $seen[$slot] = $true
+            $old = $state[$slot]
+            if ($old -and [math]::Abs($old.expires - $cd.expires) -le $Tolerance) { continue }   # schon erledigt
+            if ($old) { & $cancel $slot }                                                       # neue Zeit -> alte Nachricht weg
             $left = $cd.expires - $now
             if ($left -gt $MaxDelay) { continue }            # spaeter planen
-            if ($left -lt -$Grace) { $done += $key; continue }
+            if ($left -lt -$Grace) { $state[$slot] = @{ expires = $cd.expires; id = $null }; continue }
             $msg = [ordered]@{
                 topic    = $cfg.NtfyTopic
                 title    = '{0}: {1} ist bereit' -f $c.name, $cd.name
@@ -58,15 +81,24 @@ function Sync-NtfySchedule($cfg, $chars) {
             if ($cfg.AppUrl) { $msg.click = $cfg.AppUrl }
             if ($left -gt 15) { $msg.delay = [string]$cd.expires }
             $json = ConvertTo-Json -InputObject $msg -Compress
-            Invoke-RestMethod -Method Post -Uri $server -ContentType 'application/json; charset=utf-8' `
-                -Body ([Text.Encoding]::UTF8.GetBytes($json)) | Out-Null
-            $done += $key
+            $res = Invoke-RestMethod -Method Post -Uri $server -ContentType 'application/json; charset=utf-8' `
+                -Body ([Text.Encoding]::UTF8.GetBytes($json))
+            $state[$slot] = @{ expires = $cd.expires; id = $res.id }
             Write-Log ("ntfy {0}: {1}" -f $(if ($msg.delay) { 'geplant fuer ' + [DateTimeOffset]::FromUnixTimeSeconds($cd.expires).LocalDateTime.ToString('ddd HH:mm') } else { 'sofort' }), $msg.title)
         }
     }
-    $done = @($done | Where-Object { $current -contains $_ } | Sort-Object -Unique)
-    Set-Content -Path $schedPath -Value (ConvertTo-Json -InputObject $done -Compress) -Encoding UTF8
-    return ,$done
+    # Ausgeblendete oder verschwundene CDs: noch ausstehende Nachricht loeschen
+    foreach ($slot in @($state.Keys)) { if (-not $seen.ContainsKey($slot)) { & $cancel $slot } }
+
+    $out = [ordered]@{}
+    foreach ($slot in ($state.Keys | Sort-Object)) { $out[$slot] = [ordered]@{ expires = $state[$slot].expires; id = $state[$slot].id } }
+    Set-Content -Path $schedPath -Value (ConvertTo-Json -InputObject $out -Compress) -Encoding UTF8
+
+    # Fuer die GitHub-Action: mit den aktuellen expires-Werten, damit sie exakt passen
+    $keys = foreach ($c in $chars) { foreach ($cd in $c.cds) {
+        $slot = '{0}|{1}' -f $c.id, $cd.key
+        if ($state.ContainsKey($slot)) { '{0}|{1}' -f $slot, $cd.expires } } }
+    return ,@($keys)
 }
 
 function Write-Log([string]$msg) {
@@ -108,6 +140,12 @@ function Get-CooldownData([string]$savedVarsPath) {
     $db = $vars['ProfessionCooldownTrackerForeverDB']
     if (-not $db) { throw 'ProfessionCooldownTrackerForeverDB nicht in der Datei gefunden.' }
 
+    # Im Addon ausgeblendete CDs: settings.hidden["<realm>|<guid>|<cdkey>"] = true
+    $hidden = @{}
+    if ($db['settings'] -and $db['settings']['hidden']) {
+        foreach ($k in $db['settings']['hidden'].Keys) { if ($db['settings']['hidden'][$k]) { $hidden[[string]$k] = $true } }
+    }
+
     $chars = New-Object System.Collections.ArrayList
     $realms = $db['realms']
     if ($realms) {
@@ -118,6 +156,7 @@ function Get-CooldownData([string]$savedVarsPath) {
                 $cds = New-Object System.Collections.ArrayList
                 if ($c['cds']) {
                     foreach ($key in ($c['cds'].Keys | Sort-Object)) {
+                        if ($hidden.ContainsKey("$realmName|$guid|$key")) { continue }
                         $cd = $c['cds'][$key]
                         [void]$cds.Add([ordered]@{
                             key      = [string]$key
